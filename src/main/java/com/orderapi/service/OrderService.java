@@ -43,16 +43,7 @@ public class OrderService {
         this.objectMapper = objectMapper;
     }
 
-    /**
-     * Create an order idempotently.
-     *
-     * @param idempotencyKey    the client-supplied Idempotency-Key header
-     * @param rawBody           the raw request body bytes (used for fingerprinting)
-     * @param request           the parsed request DTO
-     * @param failAfterCommit   when true, commit succeeds but a 500 is returned before sending
-     *                          the response (simulates a lost response)
-     * @return the CreateOrderResponse (201)
-     */
+    // Create order with idempotency support
     public CreateOrderResponse createOrder(String idempotencyKey,
                                            byte[] rawBody,
                                            CreateOrderRequest request,
@@ -60,7 +51,7 @@ public class OrderService {
 
         String requestHash = sha256Hex(rawBody);
 
-        // ── Check existing idempotency record ──────────────────────────────────────
+        // Check for existing idempotency record
         Optional<IdempotencyRecord> existing = idempotencyRepository.findByIdempotencyKey(idempotencyKey);
 
         if (existing.isPresent()) {
@@ -74,9 +65,9 @@ public class OrderService {
                         "Idempotency key '" + idempotencyKey + "' was already used with a different request payload.");
             }
 
-            // Hash matches. Check whether we have a stored response.
+            // Hash matches — check for cached response
             if (record.getResponseBody() != null) {
-                // Full success cached — return stored response
+                // Return cached response
                 log.info("event=idempotency_cache_hit key={} order_id={}", idempotencyKey, record.getOrderId());
                 try {
                     return objectMapper.readValue(record.getResponseBody(), CreateOrderResponse.class);
@@ -86,37 +77,36 @@ public class OrderService {
                 }
             }
 
-            // Response body is null: the commit happened but the response was lost.
-            // Reconstruct a 201 from the stored orderId.
+            // Response body is null — commit happened but response was lost, reconstruct it
             log.info("event=idempotency_reconstruct key={} order_id={}", idempotencyKey, record.getOrderId());
             CreateOrderResponse reconstructed = new CreateOrderResponse(record.getOrderId(), "created");
 
-            // Persist the reconstructed response so future retries are served from cache
+            // Cache reconstructed response for future retries
             updateAndCacheResponse(record, reconstructed);
 
             return reconstructed;
         }
 
-        // ── No existing record — proceed with creation ─────────────────────────────
+        // No existing record — create new order
         validateRequest(request);
 
         String orderId = UUID.randomUUID().toString();
         Instant now = Instant.now();
 
-        // Commit order + ledger + idempotency_record atomically (via separate Spring bean to honour @Transactional)
+        // Commit order, ledger, and idempotency record atomically
         persistenceService.commitOrderTransaction(idempotencyKey, requestHash, orderId, request, now);
 
         log.info("event=order_committed order_id={} customer_id={} item_id={} quantity={}",
                 orderId, request.getCustomerId(), request.getItemId(), request.getQuantity());
 
-        // ── Simulate lost response (AFTER commit) ──────────────────────────────────
+        // Simulate lost response after commit
         if (failAfterCommit) {
             log.warn("event=simulated_failure_after_commit order_id={} idempotency_key={}", orderId, idempotencyKey);
             throw new SimulatedFailureException(
                     "Simulated failure: order committed but response intentionally dropped.");
         }
 
-        // ── Build and cache response ───────────────────────────────────────────────
+        // Build and cache the response
         CreateOrderResponse response = new CreateOrderResponse(orderId, "created");
         IdempotencyRecord savedRecord = idempotencyRepository.findByIdempotencyKey(idempotencyKey)
                 .orElseThrow(() -> new IllegalStateException("Idempotency record disappeared after commit"));
@@ -126,9 +116,7 @@ public class OrderService {
         return response;
     }
 
-    /**
-     * Retrieve an order by its ID.
-     */
+    // Get order by ID
     public OrderDetailsResponse getOrder(String orderId) {
         Order order = orderRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new OrderNotFoundException("Order not found: " + orderId));
@@ -144,12 +132,7 @@ public class OrderService {
         );
     }
 
-    // ── Private helpers ────────────────────────────────────────────────────────────
-
-    /**
-     * Serialises the response, attaches it to the idempotency record, and persists via
-     * the dedicated persistence service so the @Transactional proxy is properly applied.
-     */
+    // Serialize and save the response on the idempotency record
     private void updateAndCacheResponse(IdempotencyRecord record, CreateOrderResponse response) {
         try {
             record.setResponseBody(objectMapper.writeValueAsString(response));

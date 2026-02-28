@@ -15,11 +15,9 @@ import java.util.UUID;
 
 /**
  * Servlet filter that:
- *  1. Assigns a unique X-Request-ID to every incoming request (generates one if absent).
- *  2. Wraps the request in a ContentCachingRequestWrapper so the raw body can be
- *     read multiple times (once by the filter chain, once by the controller).
- *  3. Adds the request ID to the MDC so every log line emitted during this request
- *     carries request_id automatically.
+ *  1. Assigns a unique X-Request-ID to every request (generates one if absent).
+ *  2. Wraps the request in ContentCachingRequestWrapper so the body can be read multiple times.
+ *  3. Adds the request ID to MDC so all log lines include request_id.
  */
 @Component
 @Order(1)
@@ -41,9 +39,9 @@ public class RequestIdFilter implements Filter {
             requestId = UUID.randomUUID().toString();
         }
 
-        // Add to MDC so structured logs include the request ID on every line
+        // Add to MDC for structured logging
         MDC.put(MDC_KEY, requestId);
-        // Echo back to client
+        // Echo request ID back to client
         httpResp.setHeader(REQUEST_ID_HEADER, requestId);
 
         // Wrap to allow multiple reads of the request body

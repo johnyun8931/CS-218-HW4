@@ -22,21 +22,18 @@ A Spring Boot REST API that guarantees **exactly-once order creation** even unde
 
 #### Idempotency record lifecycle
 ```
- Client sends POST /orders
-       │
-       ▼
- idempotency_records row inserted  ◄──── same DB transaction as order + ledger
+1. Client sends POST /orders
+
+2. idempotency_records row inserted  <---- same DB transaction as order + ledger
  (responseBody = NULL, orderId = <uuid>)
-       │
-       ├── X-Debug-Fail-After-Commit: true  →  500 returned, responseBody stays NULL
-       │
-       └── normal path  →  responseBody updated with cached JSON
+  a. X-Debug-Fail-After-Commit: true  →  500 returned, responseBody stays NULL
+  b. normal path  →  responseBody updated with cached JSON
 ```
 
 On **retry**:
 - `responseBody` present  → return cached 201 directly  
-- `responseBody` absent but `orderId` set → commit happened, response was lost → reconstruct 201 from `orderId`
-- hash mismatch → 409 Conflict
+- `responseBody` absent but `orderId` set → commit happened, response was lost -> reconstruct 201 from `orderId`
+- hash mismatch -> 409 Conflict
 
 ---
 
@@ -63,8 +60,8 @@ The service starts on **port 8080** and creates `orders.db` (SQLite) in the work
 ### Instance Configuration
 | Setting | Value |
 |---|---|
-| Instance type | `t2.micro` (free tier) |
-| AMI | Amazon Linux 2023 |
+| Instance type | `t3.micro` |
+| AMI | Amazon Linux 2025 |
 | Storage | 8 GB gp2 |
 | Java | Amazon Corretto 17 |
 
@@ -72,31 +69,26 @@ The service starts on **port 8080** and creates `orders.db` (SQLite) in the work
 | Type | Protocol | Port | Source | Purpose |
 |---|---|---|---|---|
 | Inbound | TCP | 22 | Your IP | SSH access |
-| Inbound | TCP | 8080 | 0.0.0.0/0 | API traffic |
+| Inbound | TCP | 8080 | 0.0.0.0/0 | API traffic | 
 | Outbound | All | All | 0.0.0.0/0 | General egress |
 
 ### Deployment Steps
 
 ```bash
 # 1. SSH into the instance
-ssh -i your-key.pem ec2-user@<EC2_PUBLIC_IP>
+ssh -i your-key.pem ec2-user@<PUBLIC_IPADDR>
 
 # 2. Install Java 17
 sudo dnf install -y java-17-amazon-corretto
 
 # 3. Copy the JAR to the instance (run from your local machine)
-scp -i your-key.pem target/order-api-1.0.0.jar ec2-user@<EC2_PUBLIC_IP>:~/
+scp -i my-orders-service.pem target/order-api-1.0.0.jar ec2-user@<PUBLIC_IPADDR>:~/
 
 # 4. Run the service (on EC2)
-java -jar order-api-1.0.0.jar
+java -jar order-api-1.0.1.jar
 
 # Or run as a background process
-nohup java -jar order-api-1.0.0.jar > app.log 2>&1 &
-```
-
-Set the base URL:
-```bash
-export BASE_URL=http://<EC2_PUBLIC_IP>:8080
+nohup java -jar order-api-1.0.1.jar > server.log 2>&1 &
 ```
 
 ---
@@ -153,14 +145,23 @@ Retrieves an order by ID.
 
 ## Verification Steps
 
-Replace `BASE_URL` with your deployed EC2 endpoint, e.g. `http://<EC2_PUBLIC_IP>:8080`.
+Replace `http://3.235.4.233:8080` with your deployed EC2 endpoint, e.g. `http://<EC2_PUBLIC_IP>:8080`.
 
 ---
 
 ### Step 1 — Basic Order Creation
 
+windows:
+```powershell
+curl -X POST http://3.235.4.233:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: test-123" ^
+  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":1}"
+```
+
+linux:
 ```bash
-curl -X POST $BASE_URL/orders \
+curl -X POST $http://3.235.4.233:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-123" \
   -d '{"customer_id":"cust1","item_id":"item1","quantity":1}'
@@ -172,11 +173,18 @@ curl -X POST $BASE_URL/orders \
 
 ### Step 2 — Retry with Same Idempotency Key
 
+```powershell
+curl -X POST http://3.235.4.233:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: test-123" ^
+  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":1}"
+```
+
 ```bash
-curl -X POST $BASE_URL/orders \
+curl -X POST $http://3.235.4.233:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-123" \
-  -d '{"customer_id":"cust1","item_id":"item1","quantity":1}'
+  -d {"customer_id":"cust1","item_id":"item1","quantity":1}'
 ```
 
 **Expected:** Same HTTP 201, identical `order_id`, no new DB rows.
@@ -185,8 +193,17 @@ curl -X POST $BASE_URL/orders \
 
 ### Step 3 — Same Key, Different Payload (Conflict)
 
+windows: 
+```powershell
+curl -X POST http://3.235.4.233:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: test-123" ^
+  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":5}"
+```
+
+linux: 
 ```bash
-curl -X POST $BASE_URL/orders \
+curl -X POST $http://3.235.4.233:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-123" \
   -d '{"customer_id":"cust1","item_id":"item1","quantity":5}'
@@ -197,9 +214,18 @@ curl -X POST $BASE_URL/orders \
 ---
 
 ### Step 4 — Simulated Failure After Commit
+windows:
+```powershell
+curl -X POST http://3.235.4.233:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: test-fail-1" ^
+  -H "X-Debug-Fail-After-Commit: true" ^
+  -d "{\"customer_id\":\"cust2\",\"item_id\":\"item2\",\"quantity\":1}"
+```
 
+linux:
 ```bash
-curl -X POST $BASE_URL/orders \
+curl -X POST $http://3.235.4.233:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-fail-1" \
   -H "X-Debug-Fail-After-Commit: true" \
@@ -213,22 +239,34 @@ You can verify with `sqlite3 orders.db "SELECT * FROM orders; SELECT * FROM ledg
 
 ### Step 5 — Retry After Simulated Failure
 
+windows:
+```powershell
+curl -X POST http://3.235.4.233:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: test-fail-1" ^
+  -d "{\"customer_id\":\"cust2\",\"item_id\":\"item2\",\"quantity\":1}"
+```
+
+linux:
 ```bash
-curl -X POST $BASE_URL/orders \
+curl -X POST $http://3.235.4.233:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-fail-1" \
   -d '{"customer_id":"cust2","item_id":"item2","quantity":1}'
 ```
-
 **Expected:** HTTP 201. Only **one** order and **one** ledger row exist.
 
 ---
 
 ### Step 6 — Verify Order Exists
+```powershell
+# Replace <order_id> with the order_id returned in Step 1
+curl http://3.235.4.233:8080/orders/b22c3a61-8708-462e-8135-9d46c7f9216d|
+```
 
 ```bash
 # Replace <order_id> with the order_id returned in Step 1
-curl $BASE_URL/orders/<order_id>
+curl $http://3.235.4.233:8080/orders/<order_id>
 ```
 
 **Expected:** HTTP 200, full order details.

@@ -24,15 +24,15 @@ public class IdempotencyRecord {
     @Column(name = "idempotency_key", nullable = false, unique = true)
     private String idempotencyKey;
 
-    /** SHA-256 hex of the canonical request body JSON to detect payload mismatches. */
+    /** SHA-256 hash of the request body to detect payload mismatches. */
     @Column(name = "request_hash", nullable = false)
     private String requestHash;
 
-    /** Populated at commit time. */
+    /** Set at commit time. */
     @Column(name = "order_id")
     private String orderId;
 
-    /** Populated after response is successfully constructed (may be null if response was lost). */
+    /** Null if the response was never sent (e.g. simulated failure). */
     @Column(name = "response_body", columnDefinition = "TEXT")
     private String responseBody;
 

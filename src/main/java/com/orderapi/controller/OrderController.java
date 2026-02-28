@@ -34,12 +34,10 @@ public class OrderController {
      *
      * Required headers:
      *   Content-Type: application/json
-     *   Idempotency-Key: <client-unique-key>
+     *   Idempotency-Key: <unique key>
      *
      * Optional debug header:
-     *   X-Debug-Fail-After-Commit: true
-     *     → commits the order+ledger but intentionally returns 500 before sending the response.
-     *       Used to demonstrate exactly-once correctness under retry.
+     *   X-Debug-Fail-After-Commit: true  -> commits to DB but returns 500 (simulates lost response)
      */
     @PostMapping(consumes = "application/json", produces = "application/json")
     public ResponseEntity<CreateOrderResponse> createOrder(
@@ -61,9 +59,7 @@ public class OrderController {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    /**
-     * GET /orders/{order_id}
-     */
+    /** GET /orders/{order_id} */
     @GetMapping(value = "/{orderId}", produces = "application/json")
     public ResponseEntity<OrderDetailsResponse> getOrder(@PathVariable String orderId) {
         OrderDetailsResponse response = orderService.getOrder(orderId);

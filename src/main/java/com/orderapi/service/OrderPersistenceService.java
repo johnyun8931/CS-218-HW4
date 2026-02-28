@@ -13,11 +13,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 
 /**
- * Handles the atomic write of order + ledger + idempotency_record in a single transaction.
+ * Handles atomic writes for order, ledger, and idempotency record in a single transaction.
  *
- * Extracted into its own @Service so that Spring's @Transactional proxy is properly applied.
- * Calling @Transactional methods on "this" from within the same class bypasses the proxy
- * (self-invocation), so this class is injected into OrderService to avoid that pitfall.
+ * Extracted into its own @Service to avoid Spring @Transactional self-invocation issues.
  */
 @Service
 public class OrderPersistenceService {
@@ -35,13 +33,8 @@ public class OrderPersistenceService {
     }
 
     /**
-     * Atomically commits:
-     *  1. The order record
-     *  2. The ledger entry (customer charge)
-     *  3. An idempotency_record skeleton (responseBody = null)
-     *
-     * The idempotency record has responseBody=null intentionally; it is updated by
-     * OrderService after the response is successfully constructed.
+     * Atomically saves the order, ledger entry, and idempotency record.
+     * The idempotency record is saved with responseBody=null until the response is built.
      */
     @Transactional
     public void commitOrderTransaction(String idempotencyKey, String requestHash,
@@ -61,15 +54,12 @@ public class OrderPersistenceService {
         );
         ledgerRepository.save(ledger);
 
-        // Idempotency record — responseBody stays null until response is sent
+        // Idempotency record — responseBody is null until response is successfully sent
         IdempotencyRecord record = new IdempotencyRecord(idempotencyKey, requestHash, orderId, now);
         idempotencyRepository.save(record);
     }
 
-    /**
-     * Persists the serialised response body onto an existing idempotency record.
-     * Called after a successful response is constructed so future retries are served from cache.
-     */
+    // Update the idempotency record with the serialized response
     @Transactional
     public void updateIdempotencyResponse(IdempotencyRecord record) {
         idempotencyRepository.save(record);
