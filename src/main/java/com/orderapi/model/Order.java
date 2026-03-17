@@ -8,19 +8,19 @@ import java.time.Instant;
 public class Order {
 
     @Id
-    @Column(name = "order_id", nullable = false, unique = true)
+    @Column(name = "order_id", nullable = false, unique = true, length = 36)
     private String orderId;
 
-    @Column(name = "customer_id", nullable = false)
+    @Column(name = "customer_id", nullable = false, length = 100)
     private String customerId;
 
-    @Column(name = "item_id", nullable = false)
+    @Column(name = "item_id", nullable = false, length = 100)
     private String itemId;
 
     @Column(name = "quantity", nullable = false)
     private int quantity;
 
-    @Column(name = "status", nullable = false)
+    @Column(name = "status", nullable = false, length = 50)
     private String status;
 
     @Column(name = "created_at", nullable = false)

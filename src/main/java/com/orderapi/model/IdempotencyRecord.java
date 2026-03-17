@@ -21,15 +21,15 @@ import java.time.Instant;
 public class IdempotencyRecord {
 
     @Id
-    @Column(name = "idempotency_key", nullable = false, unique = true)
+    @Column(name = "idempotency_key", nullable = false, unique = true, length = 128)
     private String idempotencyKey;
 
     /** SHA-256 hash of the request body to detect payload mismatches. */
-    @Column(name = "request_hash", nullable = false)
+    @Column(name = "request_hash", nullable = false, length = 128)
     private String requestHash;
 
     /** Set at commit time. */
-    @Column(name = "order_id")
+    @Column(name = "order_id", length = 36)
     private String orderId;
 
     /** Null if the response was never sent (e.g. simulated failure). */

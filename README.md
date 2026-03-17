@@ -11,7 +11,7 @@ A Spring Boot REST API that guarantees **exactly-once order creation** even unde
 |---|---|
 | Language | Java 17 |
 | Framework | Spring Boot 3.2 |
-| Persistence | SQLite (via Hibernate + sqlite-jdbc) |
+| Persistence | Postgres (via Hibernate + Flyway) |
 | Logging | Logback + Logstash JSON encoder |
 
 ### Database Schema
@@ -19,6 +19,8 @@ A Spring Boot REST API that guarantees **exactly-once order creation** even unde
 **`orders`** — canonical order records  
 **`ledger`** — one charge entry per order (customer billing)  
 **`idempotency_records`** — tracks every write request by `Idempotency-Key`
+
+Migrations are managed with Flyway in [src/main/resources/db/migration](src/main/resources/db/migration).
 
 #### Idempotency record lifecycle
 ```
@@ -37,63 +39,103 @@ On **retry**:
 
 ---
 
-## Local Development
+## Local Development (Docker Compose)
 
 ### Prerequisites
-- Java 17+
-- Maven 3.8+
+- Docker + Docker Compose
 
-### Build & Run
-
-```bash
-# From the project root (HW2/)
-mvn clean package -DskipTests
-java -jar target/order-api-1.0.0.jar
+### Environment variables
+Create a local `.env` (gitignored) if you want to override defaults:
+```
+DB_NAME=orders
+DB_USER=postgres
+DB_PASSWORD=postgres
 ```
 
-The service starts on **port 8080** and creates `orders.db` (SQLite) in the working directory.
+### Build & Run
+```
+docker compose up -d --build
+```
+
+Check readiness:
+```
+curl -i http://localhost:8080/health
+```
+
+### Migrations
+Flyway runs automatically on startup. The schema is defined in [src/main/resources/db/migration/V1__init.sql](src/main/resources/db/migration/V1__init.sql).
+
+### Run without Docker (optional)
+```
+mvn clean package -DskipTests
+DB_HOST=localhost DB_PORT=5432 DB_NAME=orders DB_USER=postgres DB_PASSWORD=postgres \
+  java -jar target/order-api-1.0.0.jar
+```
+
+## Secrets Handling
+
+- Local: use environment variables (optionally via a gitignored `.env` file).
+- AWS: store the DB password in SSM Parameter Store and reference it from the ECS task definition.
+
+## Load Testing (k6)
+
+Run locally:
+```
+k6 run loadtest.js
+```
+
+Load test summary (fill in after running):
+- Concurrency / rate:
+- Duration:
+- Latency (p95/p99) or RPS:
+- Bottleneck notes:
 
 ---
 
-## AWS EC2 Deployment
+## AWS ECS Fargate Deployment
 
-### Instance Configuration
-| Setting | Value |
-|---|---|
-| Instance type | `t3.micro` |
-| AMI | Amazon Linux 2025 |
-| Storage | 8 GB gp2 |
-| Java | Amazon Corretto 17 |
+This deployment uses: ALB -> ECS Fargate (API) -> RDS Postgres. The task definition template is in [deploy/ecs-task-def.json](deploy/ecs-task-def.json) and a CLI outline is in [deploy/ecs-steps.md](deploy/ecs-steps.md).
 
-### Security Group Rules
-| Type | Protocol | Port | Source | Purpose |
-|---|---|---|---|---|
-| Inbound | TCP | 22 | Your IP | SSH access |
-| Inbound | TCP | 8080 | 0.0.0.0/0 | API traffic | 
-| Outbound | All | All | 0.0.0.0/0 | General egress |
+### Required AWS settings
+- ECS task: Fargate, desired count = 1
+- ALB target group health check path: `/health`
+- RDS: Postgres (db.t3.micro recommended)
+- CloudWatch logs enabled (`/ecs/order-api`)
 
-### Deployment Steps
+### Secrets handling (AWS)
+- Non-secrets: ECS task `environment` (DB host/user/name)
+- Secrets: SSM Parameter Store for DB password (see [deploy/ecs-task-def.json](deploy/ecs-task-def.json))
 
-```bash
-# 1. SSH into the instance
-ssh -i your-key.pem ec2-user@<PUBLIC_IPADDR>
-
-# 2. Install Java 17
-sudo dnf install -y java-17-amazon-corretto
-
-# 3. Copy the JAR to the instance (run from your local machine)
-scp -i my-orders-service.pem target/order-api-1.0.0.jar ec2-user@<PUBLIC_IPADDR>:~/
-
-# 4. Run the service (on EC2)
-java -jar order-api-1.0.1.jar
-
-# Or run as a background process
-nohup java -jar order-api-1.0.1.jar > server.log 2>&1 &
-```
+### Record your deployment details
+- Public ALB URL: `<FILL_ME>`
+- ECS service name: `<FILL_ME>`
+- ECS task size: `<FILL_ME>`
+- RDS instance class: `<FILL_ME>`
+- Database type: `RDS Postgres`
 
 ---
 
 ## API Reference
+
+### GET /health
+
+Readiness check that verifies DB connectivity.
+
+**Success response (200 OK):**
+```json
+{
+  "status": "ok",
+  "db": "connected"
+}
+```
+
+**Failure response (503):**
+```json
+{
+  "status": "error",
+  "db": "disconnected"
+}
+```
 
 ### POST /orders
 
@@ -145,131 +187,61 @@ Retrieves an order by ID.
 
 ## Verification Steps
 
-Replace `http://3.235.4.233:8080` with your deployed EC2 endpoint, e.g. `http://<EC2_PUBLIC_IP>:8080`.
-
----
-
-### Step 1 — Basic Order Creation
-
-windows:
-```powershell
-curl -X POST http://3.235.4.233:8080/orders ^
-  -H "Content-Type: application/json" ^
-  -H "Idempotency-Key: test-123" ^
-  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":1}"
+### 1) Local Compose Boot + DB-Aware Health Check
+```
+docker compose up -d --build
+curl -i http://localhost:8080/health
 ```
 
-linux:
-```bash
-curl -X POST $http://3.235.4.233:8080/orders \
+Expected: HTTP 200 with `{"status":"ok","db":"connected"}`.
+
+### 2) Persistence Across API Restart
+```
+curl -s -X POST http://localhost:8080/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: test-123" \
   -d '{"customer_id":"cust1","item_id":"item1","quantity":1}'
+
+docker compose restart api
+
+curl -s http://localhost:8080/orders/<returned_id>
 ```
 
-**Expected:** HTTP 201, JSON with `order_id` and `"status": "created"`.
+Expected: Record still exists after API restart.
 
----
-
-### Step 2 — Retry with Same Idempotency Key
-
-```powershell
-curl -X POST http://3.235.4.233:8080/orders ^
-  -H "Content-Type: application/json" ^
-  -H "Idempotency-Key: test-123" ^
-  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":1}"
+### 3) Postgres Volume Persistence
+```
+docker compose restart postgres
+curl -s http://localhost:8080/orders/<returned_id>
 ```
 
-```bash
-curl -X POST $http://3.235.4.233:8080/orders \
+Expected: Record still exists after Postgres restart.
+
+### 4) AWS Health Endpoint via ALB
+```
+curl -i https://<ALB_DNS>/health
+```
+
+Expected: HTTP 200 with `{"status":"ok","db":"connected"}`.
+
+### 5) AWS Write + Read Verification
+```
+curl -s -X POST https://<ALB_DNS>/orders \
   -H "Content-Type: application/json" \
-  -H "Idempotency-Key: test-123" \
-  -d {"customer_id":"cust1","item_id":"item1","quantity":1}'
+  -H "Idempotency-Key: cloud-123" \
+  -d '{"customer_id":"cloud","item_id":"item","quantity":1}'
+
+curl -s https://<ALB_DNS>/orders/<returned_id>
 ```
 
-**Expected:** Same HTTP 201, identical `order_id`, no new DB rows.
+Expected: POST returns id; GET returns same record.
 
----
-
-### Step 3 — Same Key, Different Payload (Conflict)
-
-windows: 
-```powershell
-curl -X POST http://3.235.4.233:8080/orders ^
-  -H "Content-Type: application/json" ^
-  -H "Idempotency-Key: test-123" ^
-  -d "{\"customer_id\":\"cust1\",\"item_id\":\"item1\",\"quantity\":5}"
+### 6) Local Load Test (k6)
+```
+k6 run loadtest.js
 ```
 
-linux: 
-```bash
-curl -X POST $http://3.235.4.233:8080/orders \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: test-123" \
-  -d '{"customer_id":"cust1","item_id":"item1","quantity":5}'
-```
-
-**Expected:** HTTP 409 Conflict, no DB modifications.
-
----
-
-### Step 4 — Simulated Failure After Commit
-windows:
-```powershell
-curl -X POST http://3.235.4.233:8080/orders ^
-  -H "Content-Type: application/json" ^
-  -H "Idempotency-Key: test-fail-1" ^
-  -H "X-Debug-Fail-After-Commit: true" ^
-  -d "{\"customer_id\":\"cust2\",\"item_id\":\"item2\",\"quantity\":1}"
-```
-
-linux:
-```bash
-curl -X POST $http://3.235.4.233:8080/orders \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: test-fail-1" \
-  -H "X-Debug-Fail-After-Commit: true" \
-  -d '{"customer_id":"cust2","item_id":"item2","quantity":1}'
-```
-
-**Expected:** HTTP 500. The order **and** ledger entry are committed to the database.  
-You can verify with `sqlite3 orders.db "SELECT * FROM orders; SELECT * FROM ledger;"`.
-
----
-
-### Step 5 — Retry After Simulated Failure
-
-windows:
-```powershell
-curl -X POST http://3.235.4.233:8080/orders ^
-  -H "Content-Type: application/json" ^
-  -H "Idempotency-Key: test-fail-1" ^
-  -d "{\"customer_id\":\"cust2\",\"item_id\":\"item2\",\"quantity\":1}"
-```
-
-linux:
-```bash
-curl -X POST $http://3.235.4.233:8080/orders \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: test-fail-1" \
-  -d '{"customer_id":"cust2","item_id":"item2","quantity":1}'
-```
-**Expected:** HTTP 201. Only **one** order and **one** ledger row exist.
-
----
-
-### Step 6 — Verify Order Exists
-```powershell
-# Replace <order_id> with the order_id returned in Step 1
-curl http://3.235.4.233:8080/orders/b22c3a61-8708-462e-8135-9d46c7f9216d|
-```
-
-```bash
-# Replace <order_id> with the order_id returned in Step 1
-curl $http://3.235.4.233:8080/orders/<order_id>
-```
-
-**Expected:** HTTP 200, full order details.
+Expected: Near 0% failed requests and record latency percentiles or RPS in the Load Testing section.
 
 ---
 
