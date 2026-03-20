@@ -1,0 +1,28 @@
+{
+  "cluster": "ecs-cluster",
+  "serviceName": "order-api",
+  "taskDefinition": "order-api",
+  "desiredCount": 1,
+  "launchType": "FARGATE",
+  "platformVersion": "LATEST",
+  "deploymentConfiguration": {
+    "maximumPercent": 200,
+    "minimumHealthyPercent": 50
+  },
+  "networkConfiguration": {
+    "awsvpcConfiguration": {
+      "subnets": ["subnet-0713d11fc32cad45d", "subnet-07acd50f940ed9283"],
+      "securityGroups": ["sg-0b7a00a11c5345f94"],
+      "assignPublicIp": "DISABLED"
+    }
+  },
+  "loadBalancers": [
+    {
+      "targetGroupArn": "arn:aws:elasticloadbalancing:us-east-1:083304596862:targetgroup/order-api-tg/1fdc90135de0f00e",
+      "containerName": "order-api",
+      "containerPort": 8080
+    }
+  ],
+  "healthCheckGracePeriodSeconds": 60,
+  "enableExecuteCommand": false
+}

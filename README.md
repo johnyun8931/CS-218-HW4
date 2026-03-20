@@ -44,13 +44,6 @@ On **retry**:
 ### Prerequisites
 - Docker + Docker Compose
 
-### Environment variables
-Create a local `.env` (gitignored) if you want to override defaults:
-```
-DB_NAME=orders
-DB_USER=postgres
-DB_PASSWORD=postgres
-```
 
 ### Build & Run
 ```
@@ -65,41 +58,60 @@ curl -i http://localhost:8080/health
 ### Migrations
 Flyway runs automatically on startup. The schema is defined in [src/main/resources/db/migration/V1__init.sql](src/main/resources/db/migration/V1__init.sql).
 
-### Run without Docker (optional)
-```
-mvn clean package -DskipTests
-DB_HOST=localhost DB_PORT=5432 DB_NAME=orders DB_USER=postgres DB_PASSWORD=postgres \
-  java -jar target/order-api-1.0.0.jar
-```
 
 ## Secrets Handling
 
-- Local: use environment variables (optionally via a gitignored `.env` file).
-- AWS: store the DB password in SSM Parameter Store and reference it from the ECS task definition.
+- Local: use environment variables (optionally via a gitignored `.env` file). (not used in this project)
+- AWS: stored the DB password in SSM Parameter Store and reference it from the ECS task definition.
 
 ## Load Testing (k6)
 
 Run locally:
 ```
-k6 run loadtest.js
+k6 run loadtest.js (need to install)
 ```
 
 Load test summary (fill in after running):
-- Concurrency / rate:
-- Duration:
-- Latency (p95/p99) or RPS:
-- Bottleneck notes:
+- Concurrency / rate: 542/542 checks succeeded
+- Duration: 17.637s
+- Latency (p95/p99) or RPS: 1.2s
+
+```
+TOTAL RESULTS
+
+    checks_total.......: 542     17.637885/s
+    checks_succeeded...: 100.00% 542 out of 542
+    checks_failed......: 0.00%   0 out of 542
+
+    ✓ status is 201
+
+    HTTP
+    http_req_duration..............: avg=108.22ms min=21.19ms med=53.83ms max=1.02s p(90)=171.22ms p(95)=199.27ms
+      { expected_response:true }...: avg=108.22ms min=21.19ms med=53.83ms max=1.02s p(90)=171.22ms p(95)=199.27ms
+    http_req_failed................: 0.00%  0 out of 542
+    http_reqs......................: 542    17.637885/s
+
+    EXECUTION
+    iteration_duration.............: avg=1.11s    min=1.02s   med=1.05s   max=2.05s p(90)=1.17s    p(95)=1.2s
+    iterations.....................: 542    17.637885/s
+    vus............................: 20     min=20       max=20
+    vus_max........................: 20     min=20       max=20
+
+    NETWORK
+    data_received..................: 134 kB 4.4 kB/s
+    data_sent......................: 118 kB 3.8 kB/s
+```
 
 ---
 
 ## AWS ECS Fargate Deployment
 
-This deployment uses: ALB -> ECS Fargate (API) -> RDS Postgres. The task definition template is in [deploy/ecs-task-def.json](deploy/ecs-task-def.json) and a CLI outline is in [deploy/ecs-steps.md](deploy/ecs-steps.md).
+This deployment uses: ALB -> ECS Fargate (API) -> RDS Postgres. The task definition template is in [deploy/ecs-task-def.json](deploy/ecs-task-def.json), the ECS service template is in [deploy/ecs-service.json](deploy/ecs-service.json), and a CLI outline is in [deploy/ecs-steps.md](deploy/ecs-steps.md).
 
 ### Required AWS settings
 - ECS task: Fargate, desired count = 1
 - ALB target group health check path: `/health`
-- RDS: Postgres (db.t3.micro recommended)
+- RDS: Postgres (default)
 - CloudWatch logs enabled (`/ecs/order-api`)
 
 ### Secrets handling (AWS)
@@ -107,10 +119,10 @@ This deployment uses: ALB -> ECS Fargate (API) -> RDS Postgres. The task definit
 - Secrets: SSM Parameter Store for DB password (see [deploy/ecs-task-def.json](deploy/ecs-task-def.json))
 
 ### Record your deployment details
-- Public ALB URL: `<FILL_ME>`
-- ECS service name: `<FILL_ME>`
-- ECS task size: `<FILL_ME>`
-- RDS instance class: `<FILL_ME>`
+- Public ALB URL: `order-api-alb-1836578855.us-east-1.elb.amazonaws.com`
+- ECS service name: `order-api`
+- ECS task size: `Fargate 0.25 vCPU / 0.5 GB (256/512)`
+- RDS instance class: `db.t4g.micro`
 - Database type: `RDS Postgres`
 
 ---
@@ -188,7 +200,14 @@ Retrieves an order by ID.
 ## Verification Steps
 
 ### 1) Local Compose Boot + DB-Aware Health Check
+_Unix/macOS_
 ```
+docker compose up -d --build
+curl -i http://localhost:8080/health
+```
+
+_Windows (cmd.exe)_
+```cmd
 docker compose up -d --build
 curl -i http://localhost:8080/health
 ```
@@ -196,6 +215,7 @@ curl -i http://localhost:8080/health
 Expected: HTTP 200 with `{"status":"ok","db":"connected"}`.
 
 ### 2) Persistence Across API Restart
+_Unix/macOS_
 ```
 curl -s -X POST http://localhost:8080/orders \
   -H "Content-Type: application/json" \
@@ -207,10 +227,29 @@ docker compose restart api
 curl -s http://localhost:8080/orders/<returned_id>
 ```
 
+_Windows (cmd.exe)_
+```cmd
+curl -X POST http://localhost:8080/orders ^
+-H "Content-Type: application/json" ^
+-H "Idempotency-Key: test-123" ^
+-d "{\"customer_id\":\"cloud\",\"item_id\":\"item\",\"quantity\":1}"
+
+docker compose restart api
+
+curl -s http://localhost:8080/orders/<returned_id>
+```
+
 Expected: Record still exists after API restart.
 
 ### 3) Postgres Volume Persistence
+_Unix/macOS_
 ```
+docker compose restart postgres
+curl -s http://localhost:8080/orders/<returned_id>
+```
+
+_Windows (cmd.exe)_
+```cmd
 docker compose restart postgres
 curl -s http://localhost:8080/orders/<returned_id>
 ```
@@ -218,20 +257,37 @@ curl -s http://localhost:8080/orders/<returned_id>
 Expected: Record still exists after Postgres restart.
 
 ### 4) AWS Health Endpoint via ALB
+_Unix/macOS_
 ```
-curl -i https://<ALB_DNS>/health
+curl -i http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/health
+```
+
+_Windows (cmd.exe)_
+```cmd
+curl -i http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/health
 ```
 
 Expected: HTTP 200 with `{"status":"ok","db":"connected"}`.
 
 ### 5) AWS Write + Read Verification
+_Unix/macOS_
 ```
-curl -s -X POST https://<ALB_DNS>/orders \
+curl -s -X POST http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/orders \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: cloud-123" \
   -d '{"customer_id":"cloud","item_id":"item","quantity":1}'
 
-curl -s https://<ALB_DNS>/orders/<returned_id>
+curl -s http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/orders/<returned_id>
+```
+
+_Windows (cmd.exe)_
+```cmd
+curl -s -X POST http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: cloud-123" ^
+  -d "{\"customer_id\":\"cloud\",\"item_id\":\"item\",\"quantity\":1}"
+
+curl -s http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/orders/<returned_id>
 ```
 
 Expected: POST returns id; GET returns same record.
@@ -240,8 +296,6 @@ Expected: POST returns id; GET returns same record.
 ```
 k6 run loadtest.js
 ```
-
-Expected: Near 0% failed requests and record latency percentiles or RPS in the Load Testing section.
 
 ---
 

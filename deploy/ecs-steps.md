@@ -26,15 +26,14 @@ aws ecs register-task-definition --cli-input-json file://deploy/ecs-task-def.jso
 
 ## 4) Create ECS service (example)
 ```
-aws ecs create-service \
-  --cluster <CLUSTER_NAME> \
-  --service-name order-api \
-  --task-definition order-api \
-  --desired-count 1 \
-  --launch-type FARGATE \
-  --network-configuration "awsvpcConfiguration={subnets=[<SUBNET_1>,<SUBNET_2>],securityGroups=[<SG_ID>],assignPublicIp=ENABLED}" \
-  --load-balancers "targetGroupArn=<TG_ARN>,containerName=order-api,containerPort=8080"
+aws ecs create-service --cli-input-json file://deploy/ecs-service.json
 ```
+
+The `deploy/ecs-service.json` template includes:
+- `desiredCount: 1`
+- Fargate launch type and awsvpc networking
+- ALB target group attachment on container port `8080`
+- health check grace period for startup
 
 ## 5) ALB target group health check
 - Path: `/health`

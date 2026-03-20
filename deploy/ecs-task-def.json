@@ -4,12 +4,12 @@
   "requiresCompatibilities": ["FARGATE"],
   "cpu": "256",
   "memory": "512",
-  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskExecutionRole",
-  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/ecsTaskRole",
+  "executionRoleArn": "arn:aws:iam::083304596862:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::083304596862:role/ecsTaskRole",
   "containerDefinitions": [
     {
       "name": "order-api",
-      "image": "<ECR_IMAGE_URI>",
+      "image": "083304596862.dkr.ecr.us-east-1.amazonaws.com/order-api:latest",
       "essential": true,
       "portMappings": [
         {
@@ -18,7 +18,7 @@
         }
       ],
       "environment": [
-        { "name": "DB_HOST", "value": "<RDS_ENDPOINT>" },
+        { "name": "DB_HOST", "value": "order-db.ci5wuc60yaja.us-east-1.rds.amazonaws.com" },
         { "name": "DB_PORT", "value": "5432" },
         { "name": "DB_NAME", "value": "orders" },
         { "name": "DB_USER", "value": "postgres" }
@@ -26,14 +26,14 @@
       "secrets": [
         {
           "name": "DB_PASSWORD",
-          "valueFrom": "arn:aws:ssm:<REGION>:<ACCOUNT_ID>:parameter/order-api/db/password"
+          "valueFrom": "arn:aws:ssm:us-east-1:083304596862:parameter/order-api/db/password"
         }
       ],
       "logConfiguration": {
         "logDriver": "awslogs",
         "options": {
           "awslogs-group": "/ecs/order-api",
-          "awslogs-region": "<REGION>",
+          "awslogs-region": "us-east-1",
           "awslogs-stream-prefix": "ecs"
         }
       },
