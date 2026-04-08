@@ -1,8 +1,5 @@
 orders.db
 .env
-target/order-api-1.0.0.jar.original
-target/order-api-1.0.1.jar
-target/classes/com/orderapi/service/OrderService.class
-target/maven-status/maven-compiler-plugin/compile/default-compile/createdFiles.lst
-target/order-api-1.0.0.jar.original
+# Maven/Spring build output
+target/
 .env.example

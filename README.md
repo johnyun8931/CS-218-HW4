@@ -338,3 +338,122 @@ Key event labels:
 | `idempotency_reconstruct` | Reconstructing 201 after lost response |
 | `idempotency_conflict` | 409 — payload mismatch |
 | `simulated_failure_after_commit` | Intentional 500 after commit |
+
+---
+
+## HW4 - Cloud Architecture Synthesis
+
+### Deliverables in this repository
+
+- Design document: [HW4_Design_Document.md](HW4_Design_Document.md)
+- Architecture diagram: included in the design document (Mermaid)
+- Code extension (Part B): in-memory caching for read-heavy order fetches
+
+### Part B Extension Chosen: Caching
+
+Implemented using Spring Cache + Caffeine:
+
+- `GET /orders/{orderId}` is cache-backed (`ordersById` cache).
+- `PATCH /orders/{orderId}/status` updates DB and refreshes cached entry.
+- Cache TTL: 60s
+- Cache max size: 10,000
+
+### New Endpoint for Update + Cache Correctness
+
+`PATCH /orders/{orderId}/status`
+
+Request:
+
+```json
+{
+  "status": "shipped"
+}
+```
+
+Success response (200):
+
+```json
+{
+  "order_id": "...",
+  "customer_id": "...",
+  "item_id": "...",
+  "quantity": 1,
+  "status": "shipped",
+  "created_at": "..."
+}
+```
+
+### How to Run (HW4)
+
+1) Start services:
+
+```bash
+docker compose up -d --build
+```
+
+2) Health check:
+
+```bash
+curl -i http://localhost:8080/health
+```
+
+3) Create order (save returned `order_id`):
+
+```bash
+curl -s -X POST http://localhost:8080/orders \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: hw4-demo-1" \
+  -d '{"customer_id":"cust-hw4","item_id":"item-hw4","quantity":1}'
+```
+
+4) First read (cache miss), then repeated reads (cache hits):
+
+```bash
+curl -s http://localhost:8080/orders/<order_id>
+curl -s http://localhost:8080/orders/<order_id>
+curl -s http://localhost:8080/orders/<order_id>
+```
+
+5) Update status and verify cache correctness:
+
+```bash
+curl -s -X PATCH http://localhost:8080/orders/<order_id>/status \
+  -H "Content-Type: application/json" \
+  -d '{"status":"shipped"}'
+
+curl -s http://localhost:8080/orders/<order_id>
+```
+
+Expected: GET now returns `"status":"shipped"`.
+
+### Optional quick latency demo
+
+Unix/macOS (`curl` has `time_total`):
+
+```bash
+curl -s -o /dev/null -w "first GET: %{time_total}s\n" http://localhost:8080/orders/<order_id>
+curl -s -o /dev/null -w "second GET: %{time_total}s\n" http://localhost:8080/orders/<order_id>
+curl -s -o /dev/null -w "third GET: %{time_total}s\n" http://localhost:8080/orders/<order_id>
+```
+
+Windows PowerShell:
+
+```powershell
+Measure-Command { curl.exe -s http://localhost:8080/orders/<order_id> > $null }
+Measure-Command { curl.exe -s http://localhost:8080/orders/<order_id> > $null }
+Measure-Command { curl.exe -s http://localhost:8080/orders/<order_id> > $null }
+```
+
+### Build without Docker
+
+```bash
+./mvnw clean package
+./mvnw spring-boot:run
+```
+
+On Windows:
+
+```cmd
+mvnw.cmd clean package
+mvnw.cmd spring-boot:run
+```

@@ -4,22 +4,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderapi.dto.CreateOrderRequest;
 import com.orderapi.dto.CreateOrderResponse;
 import com.orderapi.dto.OrderDetailsResponse;
+import com.orderapi.dto.UpdateOrderStatusRequest;
 import com.orderapi.service.OrderService;
 import jakarta.servlet.http.HttpServletRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.util.ContentCachingRequestWrapper;
 
 import java.io.IOException;
 
 @RestController
 @RequestMapping("/orders")
 public class OrderController {
-
-    private static final Logger log = LoggerFactory.getLogger(OrderController.class);
 
     private final OrderService orderService;
     private final ObjectMapper objectMapper;
@@ -63,6 +59,15 @@ public class OrderController {
     @GetMapping(value = "/{orderId}", produces = "application/json")
     public ResponseEntity<OrderDetailsResponse> getOrder(@PathVariable String orderId) {
         OrderDetailsResponse response = orderService.getOrder(orderId);
+        return ResponseEntity.ok(response);
+    }
+
+    /** PATCH /orders/{orderId}/status */
+    @PatchMapping(value = "/{orderId}/status", consumes = "application/json", produces = "application/json")
+    public ResponseEntity<OrderDetailsResponse> updateOrderStatus(
+            @PathVariable String orderId,
+            @RequestBody UpdateOrderStatusRequest request) {
+        OrderDetailsResponse response = orderService.updateOrderStatus(orderId, request.getStatus());
         return ResponseEntity.ok(response);
     }
 }

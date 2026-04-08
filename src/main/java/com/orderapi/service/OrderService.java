@@ -14,7 +14,10 @@ import com.orderapi.repository.IdempotencyRecordRepository;
 import com.orderapi.repository.OrderRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -117,7 +120,9 @@ public class OrderService {
     }
 
     // Get order by ID
+    @Cacheable(value = "ordersById", key = "#orderId")
     public OrderDetailsResponse getOrder(String orderId) {
+        log.info("event=order_cache_miss_load order_id={}", orderId);
         Order order = orderRepository.findByOrderId(orderId)
                 .orElseThrow(() -> new OrderNotFoundException("Order not found: " + orderId));
 
@@ -129,6 +134,31 @@ public class OrderService {
                 order.getQuantity(),
                 order.getStatus(),
                 order.getCreatedAt()
+        );
+    }
+
+    // Update order status and refresh the cached response for this order ID
+    @Transactional
+    @CachePut(value = "ordersById", key = "#orderId")
+    public OrderDetailsResponse updateOrderStatus(String orderId, String newStatus) {
+        if (newStatus == null || newStatus.isBlank()) {
+            throw new IllegalArgumentException("status is required");
+        }
+
+        Order order = orderRepository.findByOrderId(orderId)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found: " + orderId));
+
+        order.setStatus(newStatus.trim());
+        Order saved = orderRepository.save(order);
+
+        log.info("event=order_status_updated order_id={} status={}", orderId, saved.getStatus());
+        return new OrderDetailsResponse(
+                saved.getOrderId(),
+                saved.getCustomerId(),
+                saved.getItemId(),
+                saved.getQuantity(),
+                saved.getStatus(),
+                saved.getCreatedAt()
         );
     }
 
