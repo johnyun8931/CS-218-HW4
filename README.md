@@ -118,7 +118,7 @@ This deployment uses: ALB -> ECS Fargate (API) -> RDS Postgres. The task definit
 - Non-secrets: ECS task `environment` (DB host/user/name)
 - Secrets: SSM Parameter Store for DB password (see [deploy/ecs-task-def.json](deploy/ecs-task-def.json))
 
-### Record your deployment details
+### Deployment details
 - Public ALB URL: `order-api-alb-1836578855.us-east-1.elb.amazonaws.com`
 - ECS service name: `order-api`
 - ECS task size: `Fargate 0.25 vCPU / 0.5 GB (256/512)`
@@ -292,6 +292,9 @@ curl -s http://order-api-alb-1836578855.us-east-1.elb.amazonaws.com/orders/<retu
 
 Expected: POST returns id; GET returns same record.
 
+### 5.1) PATCH
+
+
 ### 6) Local Load Test (k6)
 ```
 k6 run loadtest.js
@@ -406,6 +409,15 @@ curl -s -X POST http://localhost:8080/orders \
   -d '{"customer_id":"cust-hw4","item_id":"item-hw4","quantity":1}'
 ```
 
+Windows (cmd.exe):
+
+```cmd
+curl -s -X POST http://localhost:8080/orders ^
+  -H "Content-Type: application/json" ^
+  -H "Idempotency-Key: hw4-demo-1" ^
+  -d "{\"customer_id\":\"cust-hw4\",\"item_id\":\"item-hw4\",\"quantity\":1}"
+```
+
 4) First read (cache miss), then repeated reads (cache hits):
 
 ```bash
@@ -420,6 +432,16 @@ curl -s http://localhost:8080/orders/<order_id>
 curl -s -X PATCH http://localhost:8080/orders/<order_id>/status \
   -H "Content-Type: application/json" \
   -d '{"status":"shipped"}'
+
+curl -s http://localhost:8080/orders/<order_id>
+```
+
+Windows (cmd.exe):
+
+```cmd
+curl -s -X PATCH http://localhost:8080/orders/<order_id>/status ^
+  -H "Content-Type: application/json" ^
+  -d "{\"status\":\"shipped\"}"
 
 curl -s http://localhost:8080/orders/<order_id>
 ```
